@@ -1,12 +1,63 @@
-.cards {
-  display: grid;
-  grid-template-columns: repeat(3,1fr);
-  gap: 20px;
+.dashboard-home {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
 }
 
-.card {
-  background: white;
-  padding: 20px;
+.hero {
+  background: #ffffff;
+  border: 1px solid #e5eaf2;
+  border-radius: 14px;
+  padding: 1.2rem;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+
+  h1 {
+    margin: 0;
+    font-size: 1.7rem;
+    color: #0f172a;
+  }
+
+  p {
+    margin: 0.5rem 0 0;
+    color: #64748b;
+    font-size: 0.95rem;
+  }
+}
+
+.open-finance {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 1rem;
+  background: #16a34a;
+  color: #fff;
+  text-decoration: none;
+  border-radius: 9px;
+  padding: 0.6rem 1rem;
+  font-weight: 600;
+}
+
+.overview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.85rem;
+}
+
+.overview-card {
+  background: #fff;
+  border: 1px solid #e5eaf2;
   border-radius: 12px;
-  box-shadow: 0 5px 20px rgba(0,0,0,0.05);
+  padding: 1rem;
+
+  h3 {
+    margin: 0;
+    color: #1e293b;
+    font-size: 1rem;
+  }
+
+  p {
+    margin: 0.45rem 0 0;
+    color: #64748b;
+    font-size: 0.9rem;
+    line-height: 1.5;
+  }
 }

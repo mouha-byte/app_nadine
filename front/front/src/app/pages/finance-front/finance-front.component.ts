@@ -22,6 +22,26 @@ import { Chatbot } from '../../components/chatbot/chatbot';
 import { UserService } from '../../core/services/user.service';
 import { AuthService } from '../../core/services/auth.service';
 
+type AccountFormField =
+  | 'firstName'
+  | 'lastName'
+  | 'email'
+  | 'phone'
+  | 'idType'
+  | 'idFile'
+  | 'initialBalance'
+  | 'typeCompte';
+
+type DeleteEntity = 'account' | 'transaction' | 'remboursement';
+
+interface DeleteDialogState {
+  open: boolean;
+  entity: DeleteEntity | null;
+  id: number | null;
+  title: string;
+  description: string;
+}
+
 @Component({
   selector: 'app-finance-front',
   standalone: true,
@@ -61,6 +81,19 @@ export class FinanceFrontComponent implements OnInit {
 
   selectedCreditId: number | null = null;
   selectedTransaction: TransactionApi | null = null;
+  editingTransactionId: number | null = null;
+  editingRemboursementId: number | null = null;
+
+  readonly deleteDialog = signal<DeleteDialogState>({
+    open: false,
+    entity: null,
+    id: null,
+    title: '',
+    description: ''
+  });
+  readonly accountFormErrors = signal<Partial<Record<AccountFormField, string>>>({});
+  readonly transactionFormError = signal<string | null>(null);
+  readonly remboursementFormError = signal<string | null>(null);
 
   accountForm = {
     firstName: '',
@@ -71,6 +104,14 @@ export class FinanceFrontComponent implements OnInit {
     idFile: null as File | null,
     initialBalance: 0,
     typeCompte: 'BENEFICIAIRE' as CompteTypeApi
+  };
+
+  transactionForm = {
+    typeTransaction: 'VENTE' as TransactionTypeApi,
+    montant: null as number | null,
+    compteDestinationId: null as number | null,
+    orderId: null as number | null,
+    statut: 'COMPLETED' as TransactionStatutApi
   };
 
   remboursementForm = {
@@ -149,6 +190,15 @@ export class FinanceFrontComponent implements OnInit {
 
       return matchesSearch && matchesStatus;
     });
+  }
+
+  get displayedRemboursements(): RemboursementApi[] {
+    const selectedCredit = Number(this.selectedCreditId);
+    if (selectedCredit > 0) {
+      return this.remboursementsApi().filter((item) => item.creditId === selectedCredit);
+    }
+
+    return this.remboursementsApi();
   }
 
   private bootstrapFromBackend(): void {
@@ -238,6 +288,7 @@ export class FinanceFrontComponent implements OnInit {
       id_utilisateur: utilisateurId
     });
     this.hasAccount.set(true);
+    this.resetTransactionForm();
   }
 
   private mapCompteType(typeCompte: CompteTypeApi): 'bénéficiaire' | 'partenaire' | 'plateforme' {
@@ -280,6 +331,26 @@ export class FinanceFrontComponent implements OnInit {
     return 'Vente';
   }
 
+  private mapLegacyTypeToApi(type: Transaction['type_transaction']): TransactionTypeApi {
+    if (type === 'Achat' || type === 'Retrait') {
+      return 'ACHAT';
+    }
+    if (type === 'Remboursement') {
+      return 'REMBOURSEMENT';
+    }
+    return 'VENTE';
+  }
+
+  private mapLegacyStatusToApi(status: Transaction['statut']): TransactionStatutApi {
+    if (status === 'Complété') {
+      return 'COMPLETED';
+    }
+    if (status === 'Annulé') {
+      return 'FAILED';
+    }
+    return 'PENDING';
+  }
+
   private mapTransactionApiToLegacy(item: TransactionApi): Transaction {
     return {
       id_transaction: item.idTransaction,
@@ -305,12 +376,223 @@ export class FinanceFrontComponent implements OnInit {
     });
   }
 
+  private isValidEmail(email: string): boolean {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  }
+
+  private isValidPhone(phone: string): boolean {
+    return /^\+?[0-9 ]{8,15}$/.test(phone);
+  }
+
+  clearAccountFieldError(field: AccountFormField): void {
+    const errors = { ...this.accountFormErrors() };
+    if (errors[field]) {
+      delete errors[field];
+      this.accountFormErrors.set(errors);
+    }
+  }
+
+  onIdFileSelected(event: Event): void {
+    const target = event.target as HTMLInputElement;
+    this.accountForm.idFile = target.files && target.files.length > 0 ? target.files[0] : null;
+    this.clearAccountFieldError('idFile');
+  }
+
+  private validateAccountForm(): boolean {
+    const errors: Partial<Record<AccountFormField, string>> = {};
+
+    const firstName = this.accountForm.firstName.trim();
+    const lastName = this.accountForm.lastName.trim();
+    const email = this.accountForm.email.trim();
+    const phone = this.accountForm.phone.trim();
+    const balance = Number(this.accountForm.initialBalance);
+
+    if (firstName.length < 2) {
+      errors.firstName = 'Le prenom doit contenir au moins 2 caracteres.';
+    }
+
+    if (lastName.length < 2) {
+      errors.lastName = 'Le nom doit contenir au moins 2 caracteres.';
+    }
+
+    if (!this.isValidEmail(email)) {
+      errors.email = 'Adresse email invalide.';
+    }
+
+    if (!this.isValidPhone(phone)) {
+      errors.phone = 'Numero invalide (8 a 15 chiffres, + optionnel).';
+    }
+
+    if (!['CIN', 'Passeport'].includes(this.accountForm.idType)) {
+      errors.idType = 'Type d identite invalide.';
+    }
+
+    if (!this.accountForm.idFile) {
+      errors.idFile = 'Le document d identite est obligatoire.';
+    }
+
+    if (!Number.isFinite(balance) || balance < 0) {
+      errors.initialBalance = 'Le solde initial doit etre un nombre positif ou nul.';
+    }
+
+    if (!['BENEFICIAIRE', 'PARTENAIRE', 'PLATEFORME'].includes(this.accountForm.typeCompte)) {
+      errors.typeCompte = 'Type de compte invalide.';
+    }
+
+    this.accountFormErrors.set(errors);
+    return Object.keys(errors).length === 0;
+  }
+
+  private resetTransactionForm(): void {
+    this.transactionForm = {
+      typeTransaction: 'VENTE',
+      montant: null,
+      compteDestinationId: this.hasAccount() ? this.account().id_compte : null,
+      orderId: null,
+      statut: 'COMPLETED'
+    };
+    this.transactionFormError.set(null);
+  }
+
+  startEditTransaction(tx: Transaction): void {
+    this.editingTransactionId = tx.id_transaction;
+    this.transactionForm = {
+      typeTransaction: this.mapLegacyTypeToApi(tx.type_transaction),
+      montant: Math.abs(tx.montant),
+      compteDestinationId: tx.id_compte_destination,
+      orderId: tx.id_transaction,
+      statut: this.mapLegacyStatusToApi(tx.statut)
+    };
+    this.transactionFormError.set(null);
+    this.apiMessage.set(`Edition transaction ${tx.id_transaction_str ?? tx.id_transaction}.`);
+  }
+
+  cancelTransactionEdit(): void {
+    this.editingTransactionId = null;
+    this.resetTransactionForm();
+  }
+
+  submitTransaction(): void {
+    if (!this.hasAccount()) {
+      this.transactionFormError.set('Veuillez creer un compte avant de gerer les transactions.');
+      return;
+    }
+
+    const current = this.account();
+    const montant = Number(this.transactionForm.montant);
+    const compteDestinationId = Number(this.transactionForm.compteDestinationId || current.id_compte);
+
+    if (!Number.isFinite(montant) || montant <= 0) {
+      this.transactionFormError.set('Le montant doit etre superieur a 0.');
+      return;
+    }
+
+    if (!Number.isInteger(compteDestinationId) || compteDestinationId <= 0) {
+      this.transactionFormError.set('Le compte destination est obligatoire.');
+      return;
+    }
+
+    if (this.editingTransactionId !== null) {
+      const editedId = this.editingTransactionId;
+      const updatedType = this.mapApiType(this.transactionForm.typeTransaction);
+      const updatedStatus = this.mapApiStatus(this.transactionForm.statut);
+
+      this.transactions.update((items) =>
+        items.map((item) => {
+          if (item.id_transaction !== editedId) {
+            return item;
+          }
+
+          return {
+            ...item,
+            type_transaction: updatedType,
+            montant,
+            statut: updatedStatus,
+            id_compte_destination: compteDestinationId,
+            date_transaction: new Date()
+          };
+        })
+      );
+
+      if (this.selectedTransaction?.idTransaction === editedId) {
+        this.selectedTransaction = {
+          ...this.selectedTransaction,
+          typeTransaction: this.transactionForm.typeTransaction,
+          montant,
+          statut: this.transactionForm.statut,
+          compteDestinationId
+        };
+      }
+
+      this.apiMessage.set(`Transaction #${editedId} mise a jour localement.`);
+      this.cancelTransactionEdit();
+      return;
+    }
+
+    const payload: CreateTransactionRequest = {
+      typeTransaction: this.transactionForm.typeTransaction,
+      montant,
+      compteSourceId: current.id_compte,
+      compteDestinationId,
+      orderId: Number(this.transactionForm.orderId) || Date.now()
+    };
+
+    this.loadingApi.set(true);
+    this.transactionFormError.set(null);
+    this.apiError.set(null);
+
+    this.financeService.createTransactionApi(payload).subscribe({
+      next: (tx) => {
+        this.apiMessage.set(`Transaction #${tx.idTransaction} creee.`);
+        this.selectedTransaction = tx;
+        this.editingTransactionId = null;
+        this.resetTransactionForm();
+        this.loadTransactionsForCompte(current.id_compte);
+        this.loadingApi.set(false);
+      },
+      error: (err) => {
+        this.transactionFormError.set(this.extractApiError(err, 'Echec de creation de transaction.'));
+        this.loadingApi.set(false);
+      }
+    });
+  }
+
+  deleteTransaction(tx: Transaction): void {
+    this.deleteDialog.set({
+      open: true,
+      entity: 'transaction',
+      id: tx.id_transaction,
+      title: 'Supprimer la transaction',
+      description: `Voulez-vous vraiment supprimer la transaction ${tx.id_transaction_str ?? tx.id_transaction} ?`
+    });
+  }
+
+  private performDeleteTransaction(tx: Transaction): void {
+
+    this.transactions.update((items) => items.filter((item) => item.id_transaction !== tx.id_transaction));
+
+    if (this.editingTransactionId === tx.id_transaction) {
+      this.cancelTransactionEdit();
+    }
+
+    if (this.selectedTransaction?.idTransaction === tx.id_transaction) {
+      this.selectedTransaction = null;
+    }
+
+    this.apiMessage.set(`Transaction ${tx.id_transaction_str ?? tx.id_transaction} supprimee localement.`);
+  }
+
   createAccount(): void {
+    if (!this.validateAccountForm()) {
+      this.apiError.set('Veuillez corriger les erreurs du formulaire avant de creer le compte.');
+      return;
+    }
+
     const userId = this.user().id_utilisateur;
     const initialBalance = Number(this.accountForm.initialBalance || 0);
 
-    if (!userId || Number.isNaN(initialBalance) || initialBalance < 0) {
-      this.apiError.set('Veuillez verifier les donnees du compte.');
+    if (!userId) {
+      this.apiError.set('Utilisateur introuvable pour la creation du compte.');
       return;
     }
 
@@ -378,26 +660,84 @@ export class FinanceFrontComponent implements OnInit {
     });
   }
 
-  deleteCurrentAccount(): void {
+  openDeleteAccountModal(): void {
     if (!this.hasAccount()) {
+      this.apiError.set('Aucun compte a supprimer.');
       return;
     }
 
     const current = this.account();
-    const confirmed = confirm('Supprimer ce compte financier ?');
-    if (!confirmed) {
+    this.deleteDialog.set({
+      open: true,
+      entity: 'account',
+      id: current.id_compte,
+      title: 'Confirmer la suppression',
+      description: 'Cette action supprimera le compte financier ainsi que ses donnees locales affichees. Voulez-vous continuer ?'
+    });
+  }
+
+  cancelDeleteAccount(): void {
+    this.deleteDialog.set({
+      open: false,
+      entity: null,
+      id: null,
+      title: '',
+      description: ''
+    });
+  }
+
+  confirmDeleteCurrentAccount(): void {
+    const dialog = this.deleteDialog();
+    if (!dialog.open || !dialog.entity || dialog.id === null) {
+      this.cancelDeleteAccount();
       return;
     }
 
-    this.financeService.deleteAccountApi(current.id_compte).subscribe({
+    const entity = dialog.entity;
+    const id = dialog.id;
+    this.cancelDeleteAccount();
+
+    if (entity === 'transaction') {
+      const tx = this.transactions().find((item) => item.id_transaction === id);
+      if (tx) {
+        this.performDeleteTransaction(tx);
+      }
+      return;
+    }
+
+    if (entity === 'remboursement') {
+      const remboursement = this.remboursementsApi().find((item) => item.idRemboursement === id);
+      if (remboursement) {
+        this.performDeleteRemboursement(remboursement);
+      }
+      return;
+    }
+
+    if (!this.hasAccount()) {
+      return;
+    }
+
+    this.performDeleteAccount(id);
+  }
+
+  private performDeleteAccount(accountId: number): void {
+    this.loadingApi.set(true);
+    this.apiError.set(null);
+
+    this.financeService.deleteAccountApi(accountId).subscribe({
       next: () => {
         this.hasAccount.set(false);
         this.transactions.set([]);
+        this.remboursementsApi.set([]);
+        this.reglesApi.set([]);
+        this.accountForm.idFile = null;
         this.selectedTransaction = null;
         this.apiMessage.set('Compte supprime avec succes.');
+        this.loadingApi.set(false);
       },
       error: (err) => {
         this.apiError.set(this.extractApiError(err, 'Echec de suppression du compte.'));
+        this.loadingApi.set(false);
       }
     });
   }
@@ -410,33 +750,6 @@ export class FinanceFrontComponent implements OnInit {
 
     this.loadTransactionsForCompte(this.account().id_compte);
     this.apiMessage.set('Liste des transactions rafraichie.');
-  }
-
-  createQuickTransaction(): void {
-    if (!this.hasAccount()) {
-      this.apiError.set('Veuillez creer un compte avant de creer une transaction.');
-      return;
-    }
-
-    const current = this.account();
-    const payload: CreateTransactionRequest = {
-      typeTransaction: 'VENTE',
-      montant: 100,
-      compteSourceId: current.id_compte,
-      compteDestinationId: current.id_compte,
-      orderId: Date.now()
-    };
-
-    this.financeService.createTransactionApi(payload).subscribe({
-      next: (tx) => {
-        this.apiMessage.set(`Transaction #${tx.idTransaction} creee.`);
-        this.viewTransaction(tx.idTransaction);
-        this.loadTransactionsForCompte(current.id_compte);
-      },
-      error: () => {
-        this.apiError.set('Echec de creation de transaction.');
-      }
-    });
   }
 
   viewTransaction(id: number): void {
@@ -484,19 +797,68 @@ export class FinanceFrontComponent implements OnInit {
     });
   }
 
-  createRemboursement(): void {
+  private resetRemboursementForm(): void {
+    this.remboursementForm = {
+      creditId: this.selectedCreditId,
+      montant: null,
+      mode: 'automatique',
+      transactionId: null
+    };
+    this.remboursementFormError.set(null);
+  }
+
+  startEditRemboursement(item: RemboursementApi): void {
+    this.editingRemboursementId = item.idRemboursement;
+    this.remboursementForm = {
+      creditId: item.creditId,
+      montant: item.montant,
+      mode: item.mode || 'automatique',
+      transactionId: item.transactionId ?? null
+    };
+    this.remboursementFormError.set(null);
+  }
+
+  cancelRemboursementEdit(): void {
+    this.editingRemboursementId = null;
+    this.resetRemboursementForm();
+  }
+
+  submitRemboursement(): void {
     const creditId = Number(this.remboursementForm.creditId);
     const montant = Number(this.remboursementForm.montant);
     const transactionId = this.remboursementForm.transactionId ? Number(this.remboursementForm.transactionId) : undefined;
 
     if (!creditId || !montant || montant <= 0) {
-      this.apiError.set('Remboursement: creditId et montant valides sont obligatoires.');
+      this.remboursementFormError.set('Remboursement: creditId et montant valides sont obligatoires.');
       return;
     }
 
     if (!this.isKnownCredit(creditId)) {
       const known = this.availableCredits().map((credit) => credit.id).join(', ');
-      this.apiError.set(`Credit inexistant (#${creditId}). Credits disponibles: ${known || 'aucun'}.`);
+      this.remboursementFormError.set(`Credit inexistant (#${creditId}). Credits disponibles: ${known || 'aucun'}.`);
+      return;
+    }
+
+    if (this.editingRemboursementId !== null) {
+      const editId = this.editingRemboursementId;
+      const mode = this.remboursementForm.mode || 'automatique';
+
+      this.remboursementsApi.update((items) =>
+        items.map((item) =>
+          item.idRemboursement === editId
+            ? {
+                ...item,
+                creditId,
+                montant,
+                mode,
+                transactionId
+              }
+            : item
+        )
+      );
+
+      this.apiMessage.set(`Remboursement #${editId} mis a jour localement.`);
+      this.cancelRemboursementEdit();
       return;
     }
 
@@ -507,15 +869,44 @@ export class FinanceFrontComponent implements OnInit {
       transactionId
     };
 
+    this.loadingApi.set(true);
+    this.remboursementFormError.set(null);
+
     this.financeService.createRemboursementApi(payload).subscribe({
       next: (created) => {
+        this.remboursementsApi.update((items) => [created, ...items]);
         this.viewRemboursement(created.idRemboursement);
-        this.loadCreditOperations();
+        this.resetRemboursementForm();
+        this.loadingApi.set(false);
       },
       error: (err) => {
-        this.apiError.set(this.extractApiError(err, 'Echec de creation du remboursement.'));
+        this.remboursementFormError.set(this.extractApiError(err, 'Echec de creation du remboursement.'));
+        this.loadingApi.set(false);
       }
     });
+  }
+
+  deleteRemboursement(item: RemboursementApi): void {
+    this.deleteDialog.set({
+      open: true,
+      entity: 'remboursement',
+      id: item.idRemboursement,
+      title: 'Supprimer le remboursement',
+      description: `Voulez-vous vraiment supprimer le remboursement #${item.idRemboursement} ?`
+    });
+  }
+
+  private performDeleteRemboursement(item: RemboursementApi): void {
+
+    this.remboursementsApi.update((items) =>
+      items.filter((entry) => entry.idRemboursement !== item.idRemboursement)
+    );
+
+    if (this.editingRemboursementId === item.idRemboursement) {
+      this.cancelRemboursementEdit();
+    }
+
+    this.apiMessage.set(`Remboursement #${item.idRemboursement} supprime localement.`);
   }
 
   viewRemboursement(id: number): void {

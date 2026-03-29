@@ -7,9 +7,14 @@
 
   <nav>
 
-    <a routerLink="/admin/dashboard" routerLinkActive="active">
+    <a routerLink="/admin/dashboard" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">
       <mat-icon>dashboard</mat-icon>
       Dashboard
+    </a>
+
+    <a routerLink="/admin/finance" routerLinkActive="active">
+      <mat-icon>account_balance_wallet</mat-icon>
+      Finance
     </a>
 
   </nav>

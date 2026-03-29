@@ -126,6 +126,12 @@ export const routes: Routes = [
             .then(m => m.DashboardComponent)
       },
       {
+        path: 'finance',
+        loadComponent: () =>
+          import('./features/finance-admin/finance-admin.component')
+            .then(m => m.FinanceAdminComponent)
+      },
+      {
         path: '',
         redirectTo: 'dashboard',
         pathMatch: 'full'
