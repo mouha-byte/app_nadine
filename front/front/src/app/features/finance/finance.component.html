@@ -1,0 +1,65 @@
+<div class="module-page">
+  <div class="module-header">
+    <div>
+      <h1>Finance Management</h1>
+      <p>Manage transactions, revenue, expenses, accounts, and financial reports.</p>
+    </div>
+  </div>
+
+  <div class="status-box loading" *ngIf="loading()">Loading finance dashboard...</div>
+  <div class="status-box error" *ngIf="!loading() && errorMessage()">{{ errorMessage() }}</div>
+
+  <div class="summary-grid">
+    <div class="summary-card">
+      <span>Total Transactions</span>
+      <h2>{{ summary().totalTransactions }}</h2>
+    </div>
+
+    <div class="summary-card">
+      <span>Total Revenue</span>
+      <h2>{{ summary().totalRevenue | currency:'EUR':'symbol':'1.0-2' }}</h2>
+    </div>
+
+    <div class="summary-card">
+      <span>Total Expenses</span>
+      <h2>{{ summary().totalExpenses | currency:'EUR':'symbol':'1.0-2' }}</h2>
+    </div>
+
+    <div class="summary-card">
+      <span>Financial Alerts</span>
+      <h2>{{ summary().pendingTransactions }}</h2>
+    </div>
+  </div>
+
+  <div class="module-grid" *ngIf="!loading() && !errorMessage()">
+    <div class="module-card" *ngFor="let card of cards">
+      <div class="card-top">
+        <h3>{{ card.title }}</h3>
+        <span class="card-badge">{{ card.value | number:'1.0-2' }}</span>
+      </div>
+
+      <p>{{ card.description }}</p>
+
+      <button type="button">{{ card.action }}</button>
+    </div>
+  </div>
+
+  <div class="recent-transactions" *ngIf="!loading() && !errorMessage()">
+    <h2>Recent Transactions</h2>
+    <div class="empty-state" *ngIf="recentTransactions().length === 0">No transactions found.</div>
+
+    <div class="transaction-list" *ngIf="recentTransactions().length > 0">
+      <div class="transaction-item" *ngFor="let transaction of recentTransactions()">
+        <div>
+          <h4>{{ transaction.typeTransaction }}</h4>
+          <p>{{ transaction.dateTransaction | date:'short' }}</p>
+        </div>
+
+        <div class="transaction-meta">
+          <span>{{ transaction.montant | currency:'EUR':'symbol':'1.0-2' }}</span>
+          <span class="tx-status" [class.pending]="transaction.statut === 'PENDING'">{{ transaction.statut }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
